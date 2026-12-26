@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "invest-opt-engine"
+version = "0.1.0"
+description = "Constrained mean-variance portfolio optimization with FISTA: Python reference, C++ core, FastAPI service and walk-forward backtest."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Chenglin Du", email = "dclls@foxmail.com" }]
+keywords = ["portfolio-optimization", "mean-variance", "fista", "cpp", "ctypes", "fastapi", "quant"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: C++",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = ["numpy>=1.24", "fastapi>=0.110", "pydantic>=2.5", "uvicorn>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "httpx>=0.26"]
+
+[tool.setuptools.packages.find]
+include = ["optengine*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

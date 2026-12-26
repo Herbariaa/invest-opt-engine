@@ -1,0 +1,21 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build C++ core
+        run: make
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Test (includes Python vs C++ parity)
+        run: pytest -q

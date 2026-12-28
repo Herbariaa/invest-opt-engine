@@ -12,7 +12,7 @@ from .. import __version__
 from ..native import native_available
 from ..optimizer import OptimizationResult, solve, trace_frontier
 
-Backend = Literal["auto", "python", "native"]
+Backend = Literal["auto", "python", "native", "osqp"]
 
 
 class _Problem(BaseModel):
@@ -20,6 +20,18 @@ class _Problem(BaseModel):
     cov: list[list[float]] = Field(description="Square covariance matrix")
     lower: float | list[float] = 0.0
     upper: float | list[float] = 1.0
+    sector_exposure: list[list[float]] | None = Field(
+        default=None, description="Sector loading matrix S with shape (n_sectors, n_assets); S @ w <= sector_upper"
+    )
+    sector_upper: float | list[float] | None = Field(
+        default=None, description="Upper bound per sector exposure (scalar or one per sector)"
+    )
+    turnover_limit: float | None = Field(
+        default=None, ge=0.0, description="L1 turnover limit ||w - previous_weights||_1 <= turnover_limit"
+    )
+    previous_weights: list[float] | None = Field(
+        default=None, description="Previous portfolio weights for the turnover limit (default: equal weights)"
+    )
     backend: Backend = "auto"
 
     @field_validator("mu")
@@ -39,12 +51,27 @@ class _Problem(BaseModel):
             raise ValueError("cov must contain finite numbers")
         if np.max(np.abs(matrix - matrix.T)) > 1e-6 * max(1.0, float(np.max(np.abs(matrix)))):
             raise ValueError("cov must be symmetric")
+        if self.sector_exposure is not None:
+            exposure = np.asarray(self.sector_exposure, dtype=np.float64)
+            if exposure.ndim != 2 or exposure.shape[0] == 0 or exposure.shape[1] != n:
+                raise ValueError(f"sector_exposure must be a {n}-column matrix with at least one row")
+            if not np.all(np.isfinite(exposure)):
+                raise ValueError("sector_exposure must contain finite numbers")
+            if self.sector_upper is None:
+                raise ValueError("sector_upper is required when sector_exposure is provided")
+            upper = np.asarray(self.sector_upper, dtype=np.float64).reshape(-1)
+            if upper.size not in {1, exposure.shape[0]} or not np.all(np.isfinite(upper)):
+                raise ValueError("sector_upper must be a finite scalar or have one entry per sector")
+        elif self.sector_upper is not None:
+            raise ValueError("sector_upper requires sector_exposure")
+        if self.previous_weights is not None and len(self.previous_weights) != n:
+            raise ValueError(f"previous_weights must have length {n}")
         return self
 
 
 class OptimizeRequest(_Problem):
     risk_aversion: float = Field(default=1.0, ge=0.0)
-    max_iter: int = Field(default=5000, ge=1, le=100000)
+    max_iter: int = Field(default=20000, ge=1, le=200000)
     tol: float = Field(default=1e-9, gt=0.0, le=1e-3)
 
 
@@ -107,6 +134,10 @@ def create_app() -> FastAPI:
                 risk_aversion=request.risk_aversion,
                 lower=request.lower,
                 upper=request.upper,
+                sector_exposure=request.sector_exposure,
+                sector_upper=request.sector_upper,
+                turnover_limit=request.turnover_limit,
+                previous_weights=request.previous_weights,
                 backend=request.backend,
                 max_iter=request.max_iter,
                 tol=request.tol,
@@ -125,6 +156,10 @@ def create_app() -> FastAPI:
                 n_points=request.n_points,
                 lower=request.lower,
                 upper=request.upper,
+                sector_exposure=request.sector_exposure,
+                sector_upper=request.sector_upper,
+                turnover_limit=request.turnover_limit,
+                previous_weights=request.previous_weights,
                 backend=request.backend,
             )
         except (RuntimeError, ValueError) as exc:

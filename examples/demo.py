@@ -1,4 +1,4 @@
-"""End-to-end demo: shrunk covariance → QP (Python vs C++) → frontier → backtest.
+"""End-to-end demo: shrunk covariance → QP (Python vs C++) → frontier → constraints → backtest.
 
 Run from the repository root:
 
@@ -107,6 +107,72 @@ def main() -> None:
     )
     for key, value in result.metrics.items():
         print(f"{key:>24}: {value:.6f}")
+
+    print("\n=== 5. Sector exposure & turnover constraints (OSQP) ===")
+    n_sectors = 4
+    sector_exposure = np.zeros((n_sectors, assets))
+    for asset in range(assets):
+        sector_exposure[asset % n_sectors, asset] = 1.0
+    sector_upper = np.array([0.30, 0.30, 0.25, 0.30])
+    previous_weights = np.full(assets, 1.0 / assets)
+    turnover_limit = 0.30
+    print(f"sector caps: {sector_upper.tolist()}; previous weights: equal weight; turnover limit: {turnover_limit}")
+    variants = {
+        "none": {},
+        "sector": {"sector_exposure": sector_exposure, "sector_upper": sector_upper},
+        "turnover": {"turnover_limit": turnover_limit, "previous_weights": previous_weights},
+        "both": {
+            "sector_exposure": sector_exposure,
+            "sector_upper": sector_upper,
+            "turnover_limit": turnover_limit,
+            "previous_weights": previous_weights,
+        },
+    }
+    for name, constraints in variants.items():
+        solution = solve(
+            mu, covariance, risk_aversion=risk_aversion, lower=lower, upper=upper,
+            backend="osqp", **constraints,
+        )
+        sector_weights = sector_exposure @ solution.weights
+        turnover = float(np.abs(solution.weights - previous_weights).sum())
+        binding = ", ".join(
+            sector
+            for sector, exposure in zip("ABCD", sector_weights)
+            if exposure > sector_upper["ABCD".index(sector)] - 1e-6
+        ) or "none"
+        print(
+            f"{name:>8}: objective={solution.objective:.8f} kkt={solution.kkt_residual:.2e} "
+            f"iterations={solution.iterations} turnover={turnover:.4f} "
+            f"binding sectors={binding}"
+        )
+        print("          weights:", [round(float(x), 4) for x in solution.weights])
+        print("          sector exposures:", [round(float(x), 4) for x in sector_weights])
+
+    constrained_backtest = run_backtest(
+        returns,
+        lookback=120,
+        rebalance_every=20,
+        risk_aversion=2.0,
+        shrinkage=delta,
+        cost_bps=10.0,
+        lower=0.0,
+        upper=0.35,
+        backend="osqp",
+        sector_exposure=sector_exposure,
+        sector_upper=sector_upper,
+        turnover_limit=turnover_limit,
+    )
+    max_sector = max(float(np.max(sector_exposure @ weights)) for _, weights in constrained_backtest.weights_history)
+    print(
+        f"constrained backtest: total_return={constrained_backtest.metrics['total_return']:.4f} "
+        f"sharpe={constrained_backtest.metrics['sharpe']:.4f} "
+        f"total_turnover={constrained_backtest.metrics['total_turnover']:.4f}"
+    )
+    print(
+        f"max sector exposure over rebalances={max_sector:.4f} "
+        f"(cap {float(sector_upper.max()):.2f}); "
+        f"max turnover per rebalance={float(constrained_backtest.turnover.max()):.4f} (limit {turnover_limit:.2f})"
+    )
 
 
 if __name__ == "__main__":

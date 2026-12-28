@@ -1,14 +1,25 @@
-"""Mean-variance portfolio QP: Python reference implementation.
+"""Mean-variance portfolio QP: Python reference implementation and constrained path.
 
 Problem
 -------
     minimize    0.5 * w^T Σ w - risk_aversion * mu^T w
     subject to  sum(w) = 1,  lower <= w <= upper
+                sector_exposure @ w <= sector_upper          (optional)
+                ||w - previous_weights||_1 <= turnover_limit  (optional)
 
-The feasible set is a box intersected with the unit simplex.  The Euclidean
-projection onto it has a closed-form bisection (step-size shift), so the
-problem is solved with accelerated projected gradient (FISTA) plus adaptive
-restart.  The identical algorithm is implemented in C++ in ``cpp/solver.cpp``.
+The feasible set of the base problem is a box intersected with the unit
+simplex.  The Euclidean projection onto it has a closed-form bisection
+(step-size shift), so the problem is solved with accelerated projected
+gradient (FISTA) plus adaptive restart.  The identical algorithm is
+implemented in C++ in ``cpp/solver.cpp``.
+
+Sector and turnover constraints break the closed-form projection.  When either
+is active the QP is handed to OSQP (dense upper-triangular P, sparse A, ADMM
+with polishing), which returns primal and dual variables; the KKT residual is
+recomputed here from those multipliers.  The turnover L1 ball is linearised
+with the standard epigraph lift ``t_i >= w_i - previous_i``, ``t >= 0``,
+``sum(t) <= turnover_limit / 2`` (valid because both portfolios sum to one,
+so ``sum|w - previous| = 2 * sum((w - previous)_+)``).
 """
 
 from __future__ import annotations
@@ -148,7 +159,7 @@ def solve_python(
     risk_aversion: float = 1.0,
     lower: np.ndarray | float = 0.0,
     upper: np.ndarray | float = 1.0,
-    max_iter: int = 5000,
+    max_iter: int = 20000,
     tol: float = 1e-9,
 ) -> OptimizationResult:
     """Solve the mean-variance QP with FISTA and adaptive restart."""
@@ -211,6 +222,208 @@ def solve_python(
     )
 
 
+def _validate_side_constraints(
+    n: int,
+    sector_exposure: np.ndarray | None,
+    sector_upper: np.ndarray | float | None,
+    turnover_limit: float | None,
+    previous_weights: np.ndarray | None,
+) -> tuple[np.ndarray | None, np.ndarray | None, float | None, np.ndarray | None]:
+    """Validate sector-exposure and turnover inputs; ``None`` means inactive."""
+    exposure = upper = None
+    if sector_exposure is not None:
+        exposure = np.asarray(sector_exposure, dtype=np.float64)
+        if exposure.ndim != 2 or exposure.shape[0] == 0 or exposure.shape[1] != n:
+            raise ValueError(f"sector_exposure must have shape (n_sectors, {n}) with n_sectors >= 1")
+        if not np.all(np.isfinite(exposure)):
+            raise ValueError("sector_exposure must be finite")
+        if sector_upper is None:
+            raise ValueError("sector_upper is required when sector_exposure is provided")
+        upper = np.asarray(sector_upper, dtype=np.float64).reshape(-1)
+        if upper.size == 1:
+            upper = np.full(exposure.shape[0], float(upper[0]))
+        if upper.shape != (exposure.shape[0],):
+            raise ValueError("sector_upper must be a scalar or have one entry per sector")
+        if not np.all(np.isfinite(upper)):
+            raise ValueError("sector_upper must be finite")
+    elif sector_upper is not None:
+        raise ValueError("sector_upper requires sector_exposure")
+
+    limit = None
+    previous = None
+    if turnover_limit is not None:
+        limit = float(turnover_limit)
+        if not math.isfinite(limit) or limit < 0.0:
+            raise ValueError("turnover_limit must be finite and non-negative")
+        if previous_weights is None:
+            previous = np.full(n, 1.0 / n)
+        else:
+            previous = np.asarray(previous_weights, dtype=np.float64).reshape(-1)
+            if previous.shape != (n,):
+                raise ValueError(f"previous_weights must have shape ({n},)")
+            if not np.all(np.isfinite(previous)):
+                raise ValueError("previous_weights must be finite")
+            if abs(float(previous.sum()) - 1.0) > 1e-8:
+                raise ValueError("previous_weights must sum to 1")
+            previous = previous.copy()
+    return exposure, upper, limit, previous
+
+
+def _osqp_kkt_residual(
+    solution: object,
+    full_p: np.ndarray,
+    q: np.ndarray,
+    a_matrix: object,
+    lower: np.ndarray,
+    upper: np.ndarray,
+) -> float:
+    """KKT residual of an OSQP QP from its primal and dual variables.
+
+    Returns max(stationarity, primal violation, complementarity); stationarity
+    uses ``P_full x + q + A^T y`` with the symmetric P.
+    """
+    x = np.asarray(solution.x, dtype=np.float64)
+    y = np.asarray(solution.y, dtype=np.float64)
+    slack = np.asarray(a_matrix @ x, dtype=np.float64).reshape(-1)
+    stationarity = float(np.max(np.abs(full_p @ x + q + a_matrix.T @ y)))
+    primal = float(
+        max(
+            0.0,
+            float(np.max(np.where(np.isfinite(lower), lower - slack, 0.0))),
+            float(np.max(np.where(np.isfinite(upper), slack - upper, 0.0))),
+        )
+    )
+    complementarity = 0.0
+    positive = y > 0
+    negative = y < 0
+    finite_upper = np.isfinite(upper) & positive
+    finite_lower = np.isfinite(lower) & negative
+    if np.any(finite_upper):
+        complementarity = max(complementarity, float(np.max(np.abs(y[finite_upper] * (upper[finite_upper] - slack[finite_upper])))))
+    if np.any(finite_lower):
+        complementarity = max(complementarity, float(np.max(np.abs(y[finite_lower] * (slack[finite_lower] - lower[finite_lower])))))
+    return max(stationarity, primal, complementarity)
+
+
+def solve_osqp(
+    mu: np.ndarray,
+    cov: np.ndarray,
+    *,
+    risk_aversion: float = 1.0,
+    lower: np.ndarray | float = 0.0,
+    upper: np.ndarray | float = 1.0,
+    sector_exposure: np.ndarray | None = None,
+    sector_upper: np.ndarray | float | None = None,
+    turnover_limit: float | None = None,
+    previous_weights: np.ndarray | None = None,
+    max_iter: int = 20000,
+    tol: float = 1e-9,
+) -> OptimizationResult:
+    """Solve the QP with OSQP; the only path that supports general constraints.
+
+    ``sector_exposure`` (shape ``(n_sectors, n)``) with ``sector_upper`` adds
+    ``S w <= s_max``; ``turnover_limit`` with optional ``previous_weights``
+    (default: equal weights) adds ``||w - w_prev||_1 <= turnover_limit``.
+    Both constraints are independently optional.
+    """
+    try:
+        import osqp
+        import scipy.sparse as sp
+    except ImportError as exc:  # pragma: no cover - core dependency, guarded for clarity
+        raise RuntimeError("OSQP path requires `pip install -e '.[bench]'` (osqp + scipy)") from exc
+
+    n = np.asarray(mu, dtype=np.float64).reshape(-1).shape[0]
+    lower_array = np.broadcast_to(np.asarray(lower, dtype=np.float64), (n,)).astype(np.float64).copy()
+    upper_array = np.broadcast_to(np.asarray(upper, dtype=np.float64), (n,)).astype(np.float64).copy()
+    mu, cov, lower_array, upper_array = validate_inputs(mu, cov, lower_array, upper_array, risk_aversion)
+    if max_iter <= 0:
+        raise ValueError("max_iter must be positive")
+    if tol <= 0:
+        raise ValueError("tol must be positive")
+    exposure, sector_caps, limit, previous = _validate_side_constraints(
+        n, sector_exposure, sector_upper, turnover_limit, previous_weights
+    )
+    has_turnover = limit is not None
+    n_vars = 2 * n if has_turnover else n
+
+    if has_turnover:
+        full_p = np.zeros((n_vars, n_vars))
+        full_p[:n, :n] = cov
+        p_matrix = sp.block_diag([sp.triu(sp.csc_matrix(cov)), sp.csc_matrix((n, n))], format="csc")
+        q = np.concatenate([-risk_aversion * mu, np.zeros(n)])
+    else:
+        full_p = cov
+        p_matrix = sp.csc_matrix(np.triu(cov))
+        q = -risk_aversion * mu
+
+    eye = sp.eye(n, format="csc")
+    zeros_square = sp.csc_matrix((n, n))
+    zero_row = sp.csc_matrix((1, n))
+    rows: list[object] = []
+    row_lower: list[np.ndarray] = []
+    row_upper: list[np.ndarray] = []
+
+    def add(matrix: object, lo: float | np.ndarray, hi: float | np.ndarray) -> None:
+        rows.append(matrix)
+        size = matrix.shape[0]
+        row_lower.append(np.broadcast_to(np.asarray(lo, dtype=np.float64), (size,)).copy())
+        row_upper.append(np.broadcast_to(np.asarray(hi, dtype=np.float64), (size,)).copy())
+
+    budget = sp.csc_matrix(np.ones((1, n)))
+    add(sp.hstack([budget, zero_row], format="csc") if has_turnover else budget, 1.0, 1.0)
+    add(sp.hstack([eye, zeros_square], format="csc") if has_turnover else eye, lower_array, upper_array)
+    if exposure is not None:
+        s_matrix = sp.csc_matrix(exposure)
+        add(sp.hstack([s_matrix, sp.csc_matrix((exposure.shape[0], n))], format="csc") if has_turnover else s_matrix, -np.inf, sector_caps)
+    if has_turnover:
+        # t_i >= w_i - previous_i, t_i >= 0, sum(t) <= limit / 2.
+        add(sp.hstack([eye, -eye], format="csc"), -np.inf, previous)
+        add(sp.hstack([zeros_square, -eye], format="csc"), -np.inf, 0.0)
+        add(sp.hstack([sp.csc_matrix((1, n)), budget], format="csc"), -np.inf, 0.5 * limit)
+
+    a_matrix = sp.vstack(rows, format="csc")
+    l_vector = np.concatenate(row_lower)
+    u_vector = np.concatenate(row_upper)
+    eps = min(tol, 1e-8)
+    solver = osqp.OSQP()
+    solver.setup(
+        P=p_matrix,
+        q=q,
+        A=a_matrix,
+        l=l_vector,
+        u=u_vector,
+        verbose=False,
+        eps_abs=eps,
+        eps_rel=eps,
+        max_iter=int(max_iter),
+        polishing=True,
+    )
+    solution = solver.solve(raise_error=False)
+    status = str(solution.info.status)
+    if status == "primal infeasible":
+        raise ValueError("infeasible constraints: no portfolio satisfies bounds, sector and turnover limits")
+    if status == "dual infeasible":
+        raise ValueError("problem is unbounded below; covariance must be positive semidefinite")
+    x = np.asarray(solution.x, dtype=np.float64)
+    weights = x[:n].copy()
+    if weights.shape != (n,) or not np.all(np.isfinite(weights)):
+        raise RuntimeError(f"OSQP returned an invalid solution (status: {status})")
+    converged = status == "solved"
+    kkt = _osqp_kkt_residual(solution, full_p, q, a_matrix, l_vector, u_vector)
+    result = _result(
+        weights,
+        mu,
+        cov,
+        risk_aversion,
+        iterations=int(solution.info.iter),
+        converged=converged,
+        backend="osqp",
+        kkt_residual=kkt,
+    )
+    result.message = "ok" if converged else status
+    return result
+
+
 def solve(
     mu: np.ndarray,
     cov: np.ndarray,
@@ -218,23 +431,63 @@ def solve(
     risk_aversion: float = 1.0,
     lower: np.ndarray | float = 0.0,
     upper: np.ndarray | float = 1.0,
+    sector_exposure: np.ndarray | None = None,
+    sector_upper: np.ndarray | float | None = None,
+    turnover_limit: float | None = None,
+    previous_weights: np.ndarray | None = None,
     backend: str = "auto",
-    max_iter: int = 5000,
+    max_iter: int = 20000,
     tol: float = 1e-9,
 ) -> OptimizationResult:
-    """Solve with ``backend`` in ``{auto, python, native}``.
+    """Solve with ``backend`` in ``{auto, python, native, osqp}``.
 
     ``auto`` uses the compiled C++ core when the shared library is present and
-    falls back to the pure-Python reference otherwise.
+    falls back to the pure-Python reference otherwise.  Sector-exposure and
+    turnover constraints are only supported by the OSQP path: when either is
+    active ``auto``/``python``/``osqp`` all use OSQP (the result reports
+    ``backend="osqp"``) and ``native`` raises ``ValueError``.
     """
-    if backend not in {"auto", "python", "native"}:
-        raise ValueError("backend must be one of: auto, python, native")
+    if backend not in {"auto", "python", "native", "osqp"}:
+        raise ValueError("backend must be one of: auto, python, native, osqp")
     n = np.asarray(mu, dtype=np.float64).reshape(-1).shape[0]
     lower_array = np.broadcast_to(np.asarray(lower, dtype=np.float64), (n,)).astype(np.float64).copy()
     upper_array = np.broadcast_to(np.asarray(upper, dtype=np.float64), (n,)).astype(np.float64).copy()
     mu_array, cov_array, lower_array, upper_array = validate_inputs(
         mu, cov, lower_array, upper_array, risk_aversion
     )
+    exposure, sector_caps, limit, previous = _validate_side_constraints(
+        n, sector_exposure, sector_upper, turnover_limit, previous_weights
+    )
+    has_side_constraints = exposure is not None or limit is not None
+    if has_side_constraints:
+        if backend == "native":
+            raise ValueError(
+                "native backend does not support sector exposure or turnover constraints; "
+                "use backend='auto', 'python' or 'osqp'"
+            )
+        return solve_osqp(
+            mu_array,
+            cov_array,
+            risk_aversion=risk_aversion,
+            lower=lower_array,
+            upper=upper_array,
+            sector_exposure=exposure,
+            sector_upper=sector_caps,
+            turnover_limit=limit,
+            previous_weights=previous,
+            max_iter=max_iter,
+            tol=tol,
+        )
+    if backend == "osqp":
+        return solve_osqp(
+            mu_array,
+            cov_array,
+            risk_aversion=risk_aversion,
+            lower=lower_array,
+            upper=upper_array,
+            max_iter=max_iter,
+            tol=tol,
+        )
     use_native = backend == "native" or (backend == "auto" and native_available())
     if backend == "native" and not native_available():
         raise RuntimeError(
@@ -289,6 +542,10 @@ def trace_frontier(
     n_points: int = 10,
     lower: np.ndarray | float = 0.0,
     upper: np.ndarray | float = 1.0,
+    sector_exposure: np.ndarray | None = None,
+    sector_upper: np.ndarray | float | None = None,
+    turnover_limit: float | None = None,
+    previous_weights: np.ndarray | None = None,
     backend: str = "auto",
 ) -> list[OptimizationResult]:
     """Efficient-frontier trace by sweeping the risk-aversion coefficient."""
@@ -303,6 +560,10 @@ def trace_frontier(
             risk_aversion=float(lam),
             lower=lower,
             upper=upper,
+            sector_exposure=sector_exposure,
+            sector_upper=sector_upper,
+            turnover_limit=turnover_limit,
+            previous_weights=previous_weights,
             backend=backend,
         )
         for lam in risk_aversions

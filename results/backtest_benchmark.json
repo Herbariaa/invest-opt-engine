@@ -1,0 +1,318 @@
+{
+  "meta": {
+    "benchmark": "invest-opt-engine/backtest-vectorization",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "processor": "arm",
+    "cpu_count": 14,
+    "python": "3.12.8",
+    "numpy": "2.5.5",
+    "native_available": true,
+    "note": "Synthetic factor-model returns; median wall-clock milliseconds over the configured repeats; timings are machine-specific and shared-machine noise can move them between runs."
+  },
+  "drift_kernel": {
+    "config": {
+      "blocks": 4000,
+      "block_size": 20,
+      "assets": 50,
+      "repeats": 5,
+      "seed": 7,
+      "seconds_of_data": 317.46031746031747
+    },
+    "sequential_ms": 114.09533300320618,
+    "vectorized_ms": 18.899208982475102,
+    "speedup": 6.037042773007311,
+    "max_abs_period_return_diff": 1.0005017647696235e-15,
+    "max_abs_end_weight_diff": 1.942890293094024e-16
+  },
+  "backtest": [
+    {
+      "name": "small_python",
+      "config": {
+        "name": "small_python",
+        "periods": 1260,
+        "assets": 8,
+        "lookback": 120,
+        "rebalance_every": 20,
+        "backend": "python",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 120,
+          "rebalance_every": 20,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "python",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 49.999707989627495,
+      "batch_vectorized_ms": 49.15158401126973,
+      "speedup": 1.0172552725495745,
+      "parity": {
+        "max_abs_equity_diff": 2.6645352591003757e-14,
+        "max_abs_period_return_diff": 1.2333883914195098e-15,
+        "total_return": 1.7354322856375939,
+        "total_turnover": 24.357428049566753,
+        "rebalances": 57
+      }
+    },
+    {
+      "name": "wide_python",
+      "config": {
+        "name": "wide_python",
+        "periods": 1500,
+        "assets": 40,
+        "lookback": 120,
+        "rebalance_every": 20,
+        "backend": "python",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 120,
+          "rebalance_every": 20,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "python",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 203.02079198881984,
+      "batch_vectorized_ms": 198.42649999191053,
+      "speedup": 1.0231536210994832,
+      "parity": {
+        "max_abs_equity_diff": 1.1324274851176597e-14,
+        "max_abs_period_return_diff": 4.128641872824801e-16,
+        "total_return": 0.5972348603806286,
+        "total_turnover": 74.024390320395,
+        "rebalances": 69
+      }
+    },
+    {
+      "name": "small_native",
+      "config": {
+        "name": "small_native",
+        "periods": 2000,
+        "assets": 8,
+        "lookback": 120,
+        "rebalance_every": 20,
+        "backend": "native",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 120,
+          "rebalance_every": 20,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "native",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 23.146583000198007,
+      "batch_vectorized_ms": 20.634916989365593,
+      "speedup": 1.121719220490532,
+      "parity": {
+        "max_abs_equity_diff": 5.284661597215745e-14,
+        "max_abs_period_return_diff": 1.2299189444675562e-15,
+        "total_return": 2.125183821284031,
+        "total_turnover": 50.260996100039954,
+        "rebalances": 94
+      }
+    },
+    {
+      "name": "long_native",
+      "config": {
+        "name": "long_native",
+        "periods": 4000,
+        "assets": 20,
+        "lookback": 250,
+        "rebalance_every": 20,
+        "backend": "native",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 250,
+          "rebalance_every": 20,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "native",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 49.211874982574955,
+      "batch_vectorized_ms": 45.306374988285825,
+      "speedup": 1.086201996855827,
+      "parity": {
+        "max_abs_equity_diff": 8.526512829121202e-14,
+        "max_abs_period_return_diff": 5.646524914304507e-16,
+        "total_return": 4.05877726861664,
+        "total_turnover": 112.85425451307347,
+        "rebalances": 188
+      }
+    },
+    {
+      "name": "annual_rebalance_native",
+      "config": {
+        "name": "annual_rebalance_native",
+        "periods": 6000,
+        "assets": 40,
+        "lookback": 250,
+        "rebalance_every": 250,
+        "backend": "native",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 250,
+          "rebalance_every": 250,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "native",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 15.253207995556295,
+      "batch_vectorized_ms": 8.035250008106232,
+      "speedup": 1.898286671873102,
+      "parity": {
+        "max_abs_equity_diff": 1.8189894035458565e-12,
+        "max_abs_period_return_diff": 4.935288289154016e-16,
+        "total_return": 117.79155687204005,
+        "total_turnover": 39.51890018973793,
+        "rebalances": 23
+      }
+    },
+    {
+      "name": "buy_and_hold_native",
+      "config": {
+        "name": "buy_and_hold_native",
+        "periods": 8000,
+        "assets": 40,
+        "lookback": 250,
+        "rebalance_every": 10000,
+        "backend": "native",
+        "repeats": 3,
+        "constrained": false,
+        "options": {
+          "lookback": 250,
+          "rebalance_every": 10000,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "native",
+          "lower": 0.0,
+          "upper": 0.35
+        }
+      },
+      "online_reference_ms": 11.327249987516552,
+      "batch_vectorized_ms": 1.6170829767361283,
+      "speedup": 7.004742583079524,
+      "parity": {
+        "max_abs_equity_diff": 1.4495071809506044e-12,
+        "max_abs_period_return_diff": 4.2240516640035253e-16,
+        "total_return": 175.55280252277615,
+        "total_turnover": 1.85,
+        "rebalances": 1
+      }
+    },
+    {
+      "name": "quarterly_constrained_osqp",
+      "config": {
+        "name": "quarterly_constrained_osqp",
+        "periods": 1500,
+        "assets": 10,
+        "lookback": 120,
+        "rebalance_every": 60,
+        "backend": "osqp",
+        "repeats": 2,
+        "constrained": true,
+        "options": {
+          "lookback": 120,
+          "rebalance_every": 60,
+          "risk_aversion": 2.0,
+          "cost_bps": 10.0,
+          "backend": "osqp",
+          "lower": 0.0,
+          "upper": 0.2,
+          "sector_exposure": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          ],
+          "sector_upper": 0.32,
+          "turnover_limit": 0.35
+        }
+      },
+      "online_reference_ms": 24.76912499696482,
+      "batch_vectorized_ms": 23.240374997840263,
+      "speedup": 1.0657799196125977,
+      "parity": {
+        "max_abs_equity_diff": 3.078071131312754e-11,
+        "max_abs_period_return_diff": 1.494929180445581e-12,
+        "total_return": 2.3846407958417317,
+        "total_turnover": 7.659773826089995,
+        "rebalances": 23
+      }
+    }
+  ]
+}

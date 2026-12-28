@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "invest-opt-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Constrained mean-variance portfolio optimization with FISTA: Python reference, C++ core, FastAPI service and walk-forward backtest."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,7 @@ dependencies = ["numpy>=1.24", "fastapi>=0.110", "pydantic>=2.5", "uvicorn>=0.27
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4", "httpx>=0.26"]
+bench = ["osqp>=1.0", "clarabel>=0.9", "scipy>=1.11"]
 
 [tool.setuptools.packages.find]
 include = ["optengine*"]
